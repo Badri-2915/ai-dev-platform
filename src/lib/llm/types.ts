@@ -1,15 +1,17 @@
-export interface LLMProvider {
-  chat(params: {
-    messages: { role: "system" | "user" | "assistant"; content: string }[];
-    temperature?: number;
-    maxTokens?: number;
-  }): Promise<string>;
+export interface ChatMessage {
+  role: "system" | "user" | "assistant";
+  content: string;
+}
 
-  chatStream(params: {
-    messages: { role: "system" | "user" | "assistant"; content: string }[];
-    temperature?: number;
-    maxTokens?: number;
-  }): Promise<ReadableStream<string>>;
+export interface ChatParams {
+  messages: ChatMessage[];
+  temperature?: number;
+  maxTokens?: number;
+}
+
+export interface LLMProvider {
+  chat(params: ChatParams): Promise<string>;
+  chatStream(params: ChatParams): Promise<ReadableStream<string>>;
 }
 
 export interface EmbeddingProvider {

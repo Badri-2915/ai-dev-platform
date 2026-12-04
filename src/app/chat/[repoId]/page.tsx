@@ -45,7 +45,7 @@ interface RepoInfo {
 }
 
 export default function ChatPage() {
-  const { data: session, status: authStatus } = useSession();
+  const { status: authStatus } = useSession();
   const router = useRouter();
   const params = useParams();
   const repoId = params.repoId as string;
@@ -152,23 +152,39 @@ export default function ChatPage() {
         }),
       });
 
-      const reader = res.body!.getReader();
+      if (!res.ok || !res.body) {
+        const errorBody = await res.json().catch(() => null);
+        throw new Error(errorBody?.error || `Request failed (${res.status})`);
+      }
+
+      const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let fullContent = "";
       let newConversationId = activeConversationId;
+      let streamError: string | null = null;
+      // An SSE event can be split across network chunks, so keep the
+      // unfinished tail and only parse complete "\n\n"-terminated events.
+      let buffer = "";
 
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
 
-        const text = decoder.decode(value, { stream: true });
-        const lines = text.split("\n").filter((l) => l.startsWith("data: "));
+        buffer += decoder.decode(value, { stream: true });
+        const events = buffer.split("\n\n");
+        buffer = events.pop() ?? "";
+        const lines = events
+          .map((event) => event.trim())
+          .filter((l) => l.startsWith("data: "));
 
         for (const line of lines) {
           try {
             const data = JSON.parse(line.slice(6));
 
-            if (data.done) {
+            if (data.error) {
+              streamError = data.error;
+              if (data.conversationId) newConversationId = data.conversationId;
+            } else if (data.done) {
               newConversationId = data.conversationId;
               if (data.sources) setSources(data.sources);
             } else if (data.content) {
@@ -189,7 +205,9 @@ export default function ChatPage() {
         {
           id: `msg-${Date.now()}`,
           role: "assistant",
-          content: fullContent,
+          content: streamError
+            ? `${fullContent}${fullContent ? "\n\n" : ""}_${streamError}_`
+            : fullContent,
           createdAt: new Date().toISOString(),
         },
       ]);
@@ -206,7 +224,10 @@ export default function ChatPage() {
         {
           id: `err-${Date.now()}`,
           role: "assistant",
-          content: "Sorry, an error occurred. Please try again.",
+          content:
+            error instanceof Error && error.message
+              ? error.message
+              : "Sorry, an error occurred. Please try again.",
           createdAt: new Date().toISOString(),
         },
       ]);

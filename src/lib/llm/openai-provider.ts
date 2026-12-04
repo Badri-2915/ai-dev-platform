@@ -1,20 +1,24 @@
 import OpenAI from "openai";
-import type { LLMProvider, EmbeddingProvider } from "./types";
+import type { LLMProvider, EmbeddingProvider, ChatParams } from "./types";
+
+function createClient() {
+  return new OpenAI({
+    apiKey: process.env.OPENAI_API_KEY,
+    maxRetries: 3, // retries 429 and 5xx with backoff
+    timeout: 120_000,
+  });
+}
 
 export class OpenAILLMProvider implements LLMProvider {
   private client: OpenAI;
   private model: string;
 
   constructor() {
-    this.client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
-    this.model = "gpt-4o";
+    this.client = createClient();
+    this.model = process.env.OPENAI_MODEL || "gpt-4o";
   }
 
-  async chat(params: {
-    messages: { role: "system" | "user" | "assistant"; content: string }[];
-    temperature?: number;
-    maxTokens?: number;
-  }): Promise<string> {
+  async chat(params: ChatParams): Promise<string> {
     const response = await this.client.chat.completions.create({
       model: this.model,
       messages: params.messages,
@@ -24,11 +28,7 @@ export class OpenAILLMProvider implements LLMProvider {
     return response.choices[0]?.message?.content ?? "";
   }
 
-  async chatStream(params: {
-    messages: { role: "system" | "user" | "assistant"; content: string }[];
-    temperature?: number;
-    maxTokens?: number;
-  }): Promise<ReadableStream<string>> {
+  async chatStream(params: ChatParams): Promise<ReadableStream<string>> {
     const stream = await this.client.chat.completions.create({
       model: this.model,
       messages: params.messages,
@@ -37,15 +37,30 @@ export class OpenAILLMProvider implements LLMProvider {
       stream: true,
     });
 
+    const iterator = stream[Symbol.asyncIterator]();
+
     return new ReadableStream<string>({
-      async start(controller) {
-        for await (const chunk of stream) {
-          const content = chunk.choices[0]?.delta?.content;
-          if (content) {
-            controller.enqueue(content);
+      async pull(controller) {
+        try {
+          while (true) {
+            const { done, value } = await iterator.next();
+            if (done) {
+              controller.close();
+              return;
+            }
+            const content = value.choices[0]?.delta?.content;
+            if (content) {
+              controller.enqueue(content);
+              return;
+            }
           }
+        } catch (error) {
+          controller.error(error);
         }
-        controller.close();
+      },
+      cancel() {
+        // Stop the upstream request when the client goes away.
+        stream.controller.abort();
       },
     });
   }
@@ -57,8 +72,8 @@ export class OpenAIEmbeddingProvider implements EmbeddingProvider {
   dimensions: number;
 
   constructor() {
-    this.client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
-    this.model = "text-embedding-3-small";
+    this.client = createClient();
+    this.model = process.env.OPENAI_EMBEDDING_MODEL || "text-embedding-3-small";
     this.dimensions = parseInt(process.env.EMBEDDING_DIMENSIONS || "768", 10);
   }
 
@@ -82,7 +97,9 @@ export class OpenAIEmbeddingProvider implements EmbeddingProvider {
         input: batch,
         dimensions: this.dimensions,
       });
-      allEmbeddings.push(...response.data.map((d) => d.embedding));
+      // Keep the original order even if the API returns items out of order.
+      const ordered = [...response.data].sort((a, b) => a.index - b.index);
+      allEmbeddings.push(...ordered.map((d) => d.embedding));
     }
 
     return allEmbeddings;

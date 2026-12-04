@@ -12,7 +12,7 @@ const IGNORED_DIRS = new Set([
   "target", "bin", "obj", ".cache", "coverage",
 ]);
 
-const MAX_FILE_SIZE = 100 * 1024; // 100KB
+export const MAX_FILE_SIZE = 100 * 1024; // 100KB
 
 export interface CodeChunkData {
   filePath: string;

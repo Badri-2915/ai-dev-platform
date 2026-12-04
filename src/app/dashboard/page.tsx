@@ -14,7 +14,6 @@ import {
   MessageSquare,
   Loader2,
   Link as LinkIcon,
-  Search,
   FolderGit2,
 } from "lucide-react";
 
@@ -66,10 +65,17 @@ export default function DashboardPage() {
 
   const fetchRepos = useCallback(async () => {
     const res = await fetch("/api/repos");
-    const data = await res.json();
-    setRepos(data);
+    if (res.ok) {
+      setRepos(await res.json());
+    }
     setLoading(false);
   }, []);
+
+  const reportError = async (res: Response) => {
+    if (res.ok) return;
+    const body = await res.json().catch(() => null);
+    window.alert(body?.error || `Request failed (${res.status})`);
+  };
 
   useEffect(() => {
     if (authStatus === "unauthenticated") {
@@ -77,6 +83,8 @@ export default function DashboardPage() {
       return;
     }
     if (authStatus === "authenticated") {
+      // Loads data from the API; state is only set after the request resolves.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       fetchRepos();
       const interval = setInterval(fetchRepos, 5000);
       return () => clearInterval(interval);
@@ -86,14 +94,14 @@ export default function DashboardPage() {
   const fetchGithubRepos = async () => {
     setLoadingGithub(true);
     const res = await fetch("/api/github/repos");
-    const data = await res.json();
-    setGithubRepos(data);
+    const data = await res.json().catch(() => null);
+    setGithubRepos(res.ok && Array.isArray(data) ? data : []);
     setLoadingGithub(false);
   };
 
   const addRepoFromGithub = async (ghRepo: GitHubRepo) => {
     setAddingRepo(true);
-    await fetch("/api/repos", {
+    const res = await fetch("/api/repos", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -104,6 +112,7 @@ export default function DashboardPage() {
         branch: ghRepo.defaultBranch,
       }),
     });
+    await reportError(res);
     setAddingRepo(false);
     setShowAddModal(false);
     fetchRepos();
@@ -119,7 +128,7 @@ export default function DashboardPage() {
     const fullName = match ? match[1] : url;
     const name = fullName.split("/").pop() || fullName;
 
-    await fetch("/api/repos", {
+    const res = await fetch("/api/repos", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -130,6 +139,7 @@ export default function DashboardPage() {
         branch: "main",
       }),
     });
+    await reportError(res);
     setAddingRepo(false);
     setShowUrlInput(false);
     setUrlInput("");
@@ -142,7 +152,8 @@ export default function DashboardPage() {
   };
 
   const reindexRepo = async (id: string) => {
-    await fetch(`/api/repos/${id}`, { method: "POST" });
+    const res = await fetch(`/api/repos/${id}`, { method: "POST" });
+    await reportError(res);
     fetchRepos();
   };
 
